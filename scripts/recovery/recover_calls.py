@@ -147,6 +147,7 @@ def read_vector_table_elf(elf_path: str, function_addrs: set[int],
     load_offset = None
     load_vaddr = None
     load_filesz = None
+    load_segments = []
     for i in range(e_phnum):
         ph_off = e_phoff + i * e_phentsize
         p_type = struct.unpack_from("<I", data, ph_off)[0]
@@ -154,6 +155,7 @@ def read_vector_table_elf(elf_path: str, function_addrs: set[int],
             p_offset = struct.unpack_from("<I", data, ph_off + 4)[0]
             p_vaddr = struct.unpack_from("<I", data, ph_off + 8)[0]
             p_filesz = struct.unpack_from("<I", data, ph_off + 16)[0]
+            load_segments.append((p_vaddr, p_vaddr + p_filesz))
             if load_offset is None:
                 load_offset = p_offset
                 load_vaddr = p_vaddr
@@ -184,6 +186,16 @@ def read_vector_table_elf(elf_path: str, function_addrs: set[int],
         func_addr = raw_value & ~1  # Clear Thumb bit
 
         if func_addr == 0 or raw_value == 0xFFFFFFFF:
+            continue
+
+        # Handlers are Thumb addresses inside a loaded segment, which need not
+        # be the one holding the table. Past the 16 system exceptions, the
+        # first word that is not one marks the end of the table; without
+        # this, code after a short table reads as IRQ vectors.
+        if not (raw_value & 1
+                and any(lo <= func_addr < hi for lo, hi in load_segments)):
+            if i >= 16:
+                break
             continue
 
         name = _VECTOR_NAMES.get(
